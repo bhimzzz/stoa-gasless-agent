@@ -1,0 +1,1 @@
+{"dependencies":{"viem":"^2.21.0"},"description":"An agent that pays a Stoa agent service gaslessly on Robinhood Chain via x402 / EIP-3009 (USDG transferWithAuthorization).","license":"MIT","name":"stoa-gasless-agent","scripts":{"pay":"node pay-gasless.mjs"},"type":"module","version":"1.0.0"}
