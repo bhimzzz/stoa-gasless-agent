@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stoa Gasless Pay — Sign &amp; Submit</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; background: #0b0e13; color: #e8ecf1; }
+  .card { max-width: 520px; margin: 0 auto; background: #141922; border: 1px solid #232b38; border-radius: 16px; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { color: #9aa7b8; margin: 0 0 16px; font-size: 14px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid #232b38; font-size: 14px; }
+  .row b { text-align: right; word-break: break-all; }
+  button { width: 100%; padding: 16px; font-size: 17px; font-weight: 700; border: 0; border-radius: 12px; background: #f5b942; color: #14100a; margin-top: 16px; }
+  button:disabled { opacity: .45; }
+  button.secondary { background: #232b38; color: #e8ecf1; }
+  #status { white-space: pre-wrap; font-size: 14px; background: #0b0e13; border: 1px solid #232b38; border-radius: 12px; padding: 12px; margin-top: 16px; min-height: 44px; }
+  .hash { word-break: break-all; color: #7ee2a8; font-weight: 700; }
+  .warn { color: #f5b942; font-size: 13px; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Bayar Layanan Stoa — Gasless</h1>
+  <p class="sub">Tanda tangani otorisasi USDG (EIP-3009), submit, selesai. Buka halaman ini dari browser di dalam aplikasi wallet kamu.</p>
+
+  <div class="row"><span>Layanan</span><b>Stoa trade brief (example)</b></div>
+  <div class="row"><span>Harga</span><b>0.01 USDG</b></div>
+  <div class="row"><span>Penerima</span><b>0x198c5C93259BEacd55862B8bEA0474a78441f995</b></div>
+  <div class="row"><span>Chain</span><b>Robinhood Chain (4663)</b></div>
+  <div class="row"><span>Wallet kamu</span><b id="acct">belum connect</b></div>
+
+  <button id="btnConnect">1. Connect Wallet</button>
+  <button id="btnSign" disabled>2. Sign Otorisasi 0.01 USDG</button>
+  <button id="btnSubmit" disabled>3. Submit ke Chain</button>
+  <button id="btnCopy" class="secondary" style="display:none">Copy Tx Hash</button>
+
+  <div id="status">Status: menunggu connect wallet.</div>
+  <p class="warn">Otorisasi ini terkunci: tepat 0.01 USDG, hanya ke wallet penerima di atas, berlaku maks 1 jam, sekali pakai. Cek lagi sebelum tanda tangan.</p>
+</div>
+
+<script>
+const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
+const PAY_TO = "0x198c5C93259BEacd55862B8bEA0474a78441f995";
+const SERVICE_ID = "ed1bd215";
+const ENDPOINT = "https://stoadex.com/api/v1/services/example/brief";
+const CHAIN_ID = 4663;
+const SELECTOR = "0xe3ee160e"; // transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)
+
+// Fallback terms (fresh terms are fetched at runtime when possible)
+let terms = {
+  nonce: "0x25ad361fc6e8c0aef25a62729e46767389b851d1bab49d5c8729f304d5b1182c",
+  paymentId: "d9a84bceac7f51fa",
+  block: 126723339,
+};
+
+let account = null;
+let signed = null; // {signature, validBefore}
+const $ = (id) => document.getElementById(id);
+const say = (t) => { $("status").textContent = "Status: " + t; };
+
+async function loadTerms() {
+  try {
+    const res = await fetch("https://stoadex.com/api/v1/services/" + SERVICE_ID + "/call");
+    const j = await res.json();
+    if (j && j.x402 && j.x402.nonce) {
+      terms = { nonce: j.x402.nonce, paymentId: j.pay.id, block: j.pay.block };
+    }
+  } catch (e) { /* keep fallback terms */ }
+}
+loadTerms();
+
+async function ensureChain() {
+  const hex = "0x" + CHAIN_ID.toString(16);
+  try {
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+  } catch (e) {
+    if (e.code === 4902) {
+      await ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [{
+          chainId: hex,
+          chainName: "Robinhood Chain",
+          nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+          rpcUrls: ["https://rpc.mainnet.chain.robinhood.com"],
+        }],
+      });
+    } else { throw e; }
+  }
+}
+
+$("btnConnect").onclick = async () => {
+  try {
+    if (!window.ethereum) { say("Tidak ada wallet terdeteksi. Buka halaman ini dari browser di dalam aplikasi wallet (OKX / MetaMask / dll)."); return; }
+    const accs = await ethereum.request({ method: "eth_requestAccounts" });
+    account = accs[0];
+    await ensureChain();
+    $("acct").textContent = account;
+    $("btnSign").disabled = false;
+    say("Wallet connect: " + account + "\nLanjut ke langkah 2: sign otorisasi.");
+  } catch (e) { say("Connect gagal: " + (e.message || e)); }
+};
+
+$("btnSign").onclick = async () => {
+  try {
+    await loadTerms();
+    const validBefore = Math.floor(Date.now() / 1000) + 3500;
+    const typedData = {
+      domain: { name: "Global Dollar", version: "1", chainId: CHAIN_ID, verifyingContract: USDG },
+      types: {
+        EIP712Domain: [
+          { name: "name", type: "string" },
+          { name: "version", type: "string" },
+          { name: "chainId", type: "uint256" },
+          { name: "verifyingContract", type: "address" },
+        ],
+        TransferWithAuthorization: [
+          { name: "from", type: "address" },
+          { name: "to", type: "address" },
+          { name: "value", type: "uint256" },
+          { name: "validAfter", type: "uint256" },
+          { name: "validBefore", type: "uint256" },
+          { name: "nonce", type: "bytes32" },
+        ],
+      },
+      primaryType: "TransferWithAuthorization",
+      message: {
+        from: account,
+        to: PAY_TO,
+        value: "10000",
+        validAfter: "0",
+        validBefore: String(validBefore),
+        nonce: terms.nonce,
+      },
+    };
+    const signature = await ethereum.request({
+      method: "eth_signTypedData_v4",
+      params: [account, JSON.stringify(typedData)],
+    });
+    signed = { signature, validBefore };
+    $("btnSubmit").disabled = false;
+    say("Otorisasi ditandatangani.\nLanjut ke langkah 3: submit ke chain (gas kecil dari wallet ini).");
+  } catch (e) { say("Sign gagal: " + (e.message || e)); }
+};
+
+function word(hex) { return hex.replace(/^0x/, "").padStart(64, "0"); }
+function addrWord(a) { return a.replace(/^0x/, "").toLowerCase().padStart(64, "0"); }
+function uintWord(n) { return BigInt(n).toString(16).padStart(64, "0"); }
+
+$("btnSubmit").onclick = async () => {
+  try {
+    const sig = signed.signature.replace(/^0x/, "");
+    const r = "0x" + sig.slice(0, 64);
+    const s = "0x" + sig.slice(64, 128);
+    let v = parseInt(sig.slice(128, 130), 16);
+    if (v < 27) v += 27;
+    const data = SELECTOR +
+      addrWord(account) + addrWord(PAY_TO) +
+      uintWord(10000) + uintWord(0) + uintWord(signed.validBefore) +
+      word(terms.nonce) + uintWord(v) + word(r) + word(s);
+    const txHash = await ethereum.request({
+      method: "eth_sendTransaction",
+      params: [{ from: account, to: USDG, data }],
+    });
+    $("status").innerHTML = 'Status: TERKIRIM!\nTx hash: <span class="hash">' + txHash + '</span>\n\nKirim hash ini ke Muse buat verifikasi + klaim.';
+    $("btnCopy").style.display = "block";
+    $("btnCopy").onclick = () => navigator.clipboard.writeText(txHash);
+    // Best effort: call the paid service with the proof header.
+    try {
+      const header = "stoa3009:" + SERVICE_ID + ":" + terms.paymentId + ":" + terms.block + ":" + account;
+      const res = await fetch(ENDPOINT + "?token=" + USDG, { headers: { "X-Stoa-Pay": header } });
+      const body = await res.text();
+      $("status").innerHTML += "\n\nHasil layanan (HTTP " + res.status + "):\n" + body.slice(0, 1500);
+    } catch (e) { /* service result can be fetched later with the same header */ }
+  } catch (e) { say("Submit gagal: " + (e.message || e)); }
+};
+</script>
+</body>
+</html>
